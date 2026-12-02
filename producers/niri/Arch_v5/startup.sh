@@ -21,11 +21,14 @@ export ANLAND=1
 export ANLAND_PRESENT_BACKEND=legacy
 export ANLAND_SOCKET="$SOCK"
 # Same KGSL/Turnip defaults as the legacy Arch producer launcher.
-export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-kgsl}"
-export GALLIUM_DRIVER="${GALLIUM_DRIVER:-kgsl}"
-export FD_FORCE_KGSL="${FD_FORCE_KGSL:-1}"
-export MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="${MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE:-1}"
-export FD_DEV_FEATURES="${FD_DEV_FEATURES:-enable_tp_ubwc_flag_hint=1}"
+# The explicit Mali launcher supplies Zink/PanVK for the whole session.
+if [[ ${ANLAND_GPU_FAMILY:-} != mali-kbase ]]; then
+    export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-kgsl}"
+    export GALLIUM_DRIVER="${GALLIUM_DRIVER:-kgsl}"
+    export FD_FORCE_KGSL="${FD_FORCE_KGSL:-1}"
+    export MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="${MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE:-1}"
+    export FD_DEV_FEATURES="${FD_DEV_FEATURES:-enable_tp_ubwc_flag_hint=1}"
+fi
 export ANLAND_SKIP_IMPLICIT_SYNC_WAIT="${ANLAND_SKIP_IMPLICIT_SYNC_WAIT:-1}"
 export ANLAND_DRM_DEVICE="${ANLAND_DRM_DEVICE:-/dev/dri/renderD128}"
 # Inherited by xwayland-satellite and its patched Xwayland child.

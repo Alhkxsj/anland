@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "anw_hidden.h"
+#include "gralloc_dmabuf.h"
 #include "anland_hdr.h"
 #include "camera_service.h"
 #include "display_consumer.h"
@@ -82,9 +83,10 @@ struct consumer_state {
     volatile bool need_reconnect;
 
     int buf_count;
+    int pixel_fd_slot;
     int dmabuf_fds[MAX_COLLECT_BUFS];
     struct buf_info dmabuf_infos[MAX_COLLECT_BUFS];
-    ANativeWindowBuffer *buf_anb[MAX_COLLECT_BUFS];
+    struct stat dmabuf_ids[MAX_COLLECT_BUFS];
     uint64_t buffer_queued_at_ns[MAX_COLLECT_BUFS];
     struct consumer_pacing pacing;
 
@@ -330,11 +332,40 @@ static int queue_surface_buffer(struct consumer_state *s,
     return rc;
 }
 
+/* Use the same pixel-fd and backing-buffer identity for collection and present.
+ * Fast-path uses the cached pixel_fd_slot (one fstat, zero procfs syscalls per
+ * frame at 120 FPS) and falls back to full handle probing on any slot miss. */
+static int find_dmabuf_index(struct consumer_state *s, ANativeWindowBuffer *anb)
+{
+    const native_handle_t *h = anb ? anb->handle : NULL;
+    if (!h || h->numFds < 1)
+        return -1;
+
+    struct stat identity;
+    if (s->pixel_fd_slot >= 0 && s->pixel_fd_slot < h->numFds) {
+        int fast_fd = h->data[s->pixel_fd_slot];
+        if (fast_fd >= 0 && fstat(fast_fd, &identity) == 0) {
+            int idx = anw_dmabuf_index(s->dmabuf_ids, s->buf_count, &identity);
+            if (idx >= 0)
+                return idx;
+        }
+    }
+
+    uint64_t min_bytes = (anb->stride > 0 && anb->height > 0)
+        ? (uint64_t)anb->stride * (uint64_t)anb->height * 4u
+        : 0;
+    int fd = anw_pixel_fd_ex(h, min_bytes, NULL);
+    if (fd < 0 || fstat(fd, &identity) < 0)
+        return -1;
+    return anw_dmabuf_index(s->dmabuf_ids, s->buf_count, &identity);
+}
+
 static int collect_dmabufs(struct consumer_state *s)
 {
     ANativeWindow *win = s->window;
     int target = s->buf_count;
     int found = 0;
+    s->pixel_fd_slot = -1;
 
     LOGI("collecting %d dma-bufs via dequeue/queue", target);
 
@@ -356,23 +387,26 @@ static int collect_dmabufs(struct consumer_state *s)
             continue;
         }
 
-        int fd = anb->handle->data[0];   /* first fd backs the dma-buf */
         int stride = anb->stride, width = anb->width, height = anb->height;
-        if ((uint32_t)anb->format != s->pixel_format || stride <= 0) {
-            LOGE("buffer format/stride mismatch: requested=%u actual=%d stride=%d",
-                 s->pixel_format, anb->format, stride);
+        if ((uint32_t)anb->format != s->pixel_format || stride <= 0 || height <= 0) {
+            LOGE("buffer format/stride mismatch: requested=%u actual=%d stride=%d height=%d",
+                 s->pixel_format, anb->format, stride, height);
             api.cancelBuffer(win, anb, -1);
             break;
         }
 
-        /* deduplicate by ANativeWindowBuffer pointer (stable per queue slot) */
-        bool dup_found = false;
-        for (int i = 0; i < found; i++) {
-            if (s->buf_anb[i] == anb) {
-                dup_found = true;
-                break;
-            }
+        uint64_t min_bytes = (uint64_t)stride * (uint64_t)height * 4u;
+        int slot = -1;
+        int fd = anw_pixel_fd_ex(anb->handle, min_bytes, &slot);
+        struct stat identity;
+        if (fd < 0 || fstat(fd, &identity) < 0) {
+            LOGE("dequeued buffer has no usable pixel fd on attempt %d", attempt);
+            api.cancelBuffer(win, anb, -1);
+            continue;
         }
+
+        /* BLASTBufferQueue can recycle wrappers; identify the pixel allocation. */
+        bool dup_found = anw_dmabuf_index(s->dmabuf_ids, found, &identity) >= 0;
 
         /* post it back so the next dequeue rotates to another slot */
         if (api.queueBuffer(win, anb, -1) != 0) {
@@ -387,7 +421,12 @@ static int collect_dmabufs(struct consumer_state *s)
         if (dup_fd < 0)
             continue;
 
-        s->buf_anb[found] = anb;
+        if (found == 0)
+            s->pixel_fd_slot = slot;
+        else if (s->pixel_fd_slot != slot)
+            s->pixel_fd_slot = -2;
+
+        s->dmabuf_ids[found] = identity;
         s->dmabuf_fds[found] = dup_fd;
         s->dmabuf_infos[found].stride = stride * 4;
         s->dmabuf_infos[found].width  = width;
@@ -395,8 +434,9 @@ static int collect_dmabufs(struct consumer_state *s)
         s->dmabuf_infos[found].format = (uint32_t)anb->format;
         s->dmabuf_infos[found].modifier = 0;
         s->dmabuf_infos[found].offset = 0;
-        LOGI("  buf[%d]: anb=%p fd=%d dup=%d %dx%d stride=%d format=%d",
-             found, (void *)anb, fd, dup_fd, width, height, stride, anb->format);
+        LOGI("  buf[%d]: anb=%p numFds=%d slot=%d fd=%d dup=%d size=%lld %dx%d stride=%d format=%d",
+             found, (void *)anb, anb->handle->numFds, slot, fd, dup_fd,
+             (long long)identity.st_size, width, height, stride, anb->format);
         found++;
     }
 
@@ -407,11 +447,12 @@ static int collect_dmabufs(struct consumer_state *s)
             s->dmabuf_fds[i] = -1;
         }
         s->buf_count = 0;
+        s->pixel_fd_slot = -1;
         return -1;
     }
 
     s->buf_count = found;
-    LOGI("collected %d dma-bufs", found);
+    LOGI("collected %d dma-bufs (cached pixel_fd_slot=%d)", found, s->pixel_fd_slot);
     return 0;
 }
 
@@ -424,6 +465,7 @@ static void cleanup_dmabufs(struct consumer_state *s)
         }
     }
     s->buf_count = 0;
+    s->pixel_fd_slot = -1;
 }
 
 /* Report the current display refresh rate to the producer over the data
@@ -1243,13 +1285,7 @@ static void *render_thread_func(void *arg)
             TracyCZoneEnd(zAcqFence);
         }
 
-        int idx = -1;
-        for (int i = 0; i < s->buf_count; i++) {
-            if (s->buf_anb[i] == anb) {
-                idx = i;
-                break;
-            }
-        }
+        int idx = find_dmabuf_index(s, anb);
 
         if (idx < 0) {
             if (s->active_hdr_enabled) {

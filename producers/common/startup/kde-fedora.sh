@@ -18,8 +18,11 @@ mkdir -p "$XDG_RUNTIME_DIR"; chmod 0700 "$XDG_RUNTIME_DIR"
 unset DISPLAY
 export ANLAND_SOCKET="$SOCK"
 export ANLAND=1
-export ANLAND_DRM_DEVICE=/dev/dri/renderD128
+export ANLAND_DRM_DEVICE="${ANLAND_DRM_DEVICE:-/dev/dri/renderD128}"
 export ANLAND_SKIP_IMPLICIT_SYNC_WAIT=1
-export MESA_LOADER_DRIVER_OVERRIDE=kgsl GALLIUM_DRIVER=kgsl FD_FORCE_KGSL=1
+# The explicit Mali launcher supplies Zink/PanVK for the whole session.
+if [[ ${ANLAND_GPU_FAMILY:-} != mali-kbase ]]; then
+    export MESA_LOADER_DRIVER_OVERRIDE=kgsl GALLIUM_DRIVER=kgsl FD_FORCE_KGSL=1
+fi
 export QT_QPA_PLATFORM=wayland
 exec dbus-run-session startplasma-wayland

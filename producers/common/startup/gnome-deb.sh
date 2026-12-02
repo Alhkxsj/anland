@@ -12,8 +12,11 @@ export ANLAND=1
 export ANLAND_SOCKET="$SOCK"
 export QT_QPA_PLATFORM=wayland XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome XDG_SESSION_TYPE=wayland GNOME_SHELL_SESSION_MODE=gnome
 export WAYLAND_DISPLAY=wayland-anland GNOME_WAYLAND_DISPLAY=wayland-anland
-export ANLAND_DRM_DEVICE=/dev/dri/renderD128
-export MESA_LOADER_DRIVER_OVERRIDE=kgsl TURNIP_KMD=kgsl GALLIUM_DRIVER=freedreno FD_FORCE_KGSL=1
+export ANLAND_DRM_DEVICE="${ANLAND_DRM_DEVICE:-/dev/dri/renderD128}"
+# The explicit Mali launcher supplies Zink/PanVK for the whole session.
+if [[ ${ANLAND_GPU_FAMILY:-} != mali-kbase ]]; then
+    export MESA_LOADER_DRIVER_OVERRIDE=kgsl TURNIP_KMD=kgsl GALLIUM_DRIVER=freedreno FD_FORCE_KGSL=1
+fi
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 sudo mkdir -p $XDG_RUNTIME_DIR
 sudo chown $(id -un):$(id -gn) $XDG_RUNTIME_DIR

@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Start Plasma with one KWin using the built-in Anland backend
-# (Arch Linux / Arch Linux ARM, Adreno kgsl stack).
+# (Arch Linux / Arch Linux ARM; GPU profile may be supplied by mali.sh).
 #
 # Usage: ./startup.sh [socket path] (default /run/display.sock)
 # START_PLASMA=0 starts only KWin; KWIN_BIN applies to that mode.
@@ -63,11 +63,14 @@ exec 9>"$XDG_RUNTIME_DIR/anland-producer-session.lock"
 flock -n 9 || { echo 'Another Anland session entry is active' >&2; exit 1; }
 
 # kgsl/turnip (Adreno) environment
-export MESA_LOADER_DRIVER_OVERRIDE=kgsl
-export GALLIUM_DRIVER=kgsl
-export FD_FORCE_KGSL=1
-export MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1
-export FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1
+# The explicit Mali launcher supplies Zink/PanVK for the whole session.
+if [[ ${ANLAND_GPU_FAMILY:-} != mali-kbase ]]; then
+    export MESA_LOADER_DRIVER_OVERRIDE=kgsl
+    export GALLIUM_DRIVER=kgsl
+    export FD_FORCE_KGSL=1
+    export MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1
+    export FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1
+fi
 export ANLAND_SKIP_IMPLICIT_SYNC_WAIT=1
 export XCURSOR_THEME=breeze_cursors
 export XCURSOR_SIZE=24
