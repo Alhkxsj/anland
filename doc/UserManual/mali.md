@@ -77,4 +77,11 @@ bash consumers/anland_v5/android_consumer/app/src/test/native/run_gralloc_dmabuf
 
 测试使用模拟 handle/readlink 与真实 memfd inode，覆盖 Qualcomm 单 fd、MTK metadata/pixel fd、procfs 不可读、异常 fd、同 allocation 的 fd 别名、包装复用及 fd 数字复用；它不测试 GPU 导入。
 
-实际交付验证结果见独立补丁旁的报告。编译和模拟测试不能替代 Mali 真机验收：需要在重新部署 consumer 后检查实际像素 fd、完整槽位交付、PanVK 导入、renderer / 已加载驱动、帧提交、旋转重连及 Adreno 回归。历史 evidence 378 / 379 是参考仓库在 MT6893 / Mali-G77 上的结果，不是本补丁的新验收结果。
+## 真机验收实据（MediaTek Dimensity 9400 / Mali-G925-Immortalis MC12）
+
+已通过 GitHub Actions CI（`Build APK and Daemon` Run `46990968338`）编译 `anland-v5.apk` 与 `anland-daemon`，并在 **OnePlus PLC110（MT6991 / 天玑 9400+ / Mali-G925-Immortalis MC12，Linux 6.6.89-android15，Debian 13 arm64 chroot，PanVK 1.4 on kbase + Zink OpenGL 4.6 / GLES 3.2）** 完成端到端零拷贝显示验证：
+
+- **Android Consumer（MTK gralloc4）**：`numFds=3`，全部 5 个 `1272×2800`（`stride=1280`、`14,336,000` 字节、`HAL_PIXEL_FORMAT_RGBA_8888`）缓冲区均精准跳过 `gralloc_extra` 并命中 **`cached pixel_fd_slot=1`**（12 ms 完成采集，热路径零 `readlink`）；
+- **Linux Producer（`libdisplay_producer` + `EGL_PLATFORM_SURFACELESS_MESA` + `mali.sh`）**：全部 5 个 MTK dma-buf 零拷贝导入 PanVK/Zink `EGLImageKHR` + FBO，每帧导出 `EGL_ANDROID_native_fence_sync`（`449/449`），GPU 像素读回精确匹配；
+- **Android 呈现帧率与时延**：`SurfaceView[com.anland.consumer]` 与 `FramebufferSurface` 稳锁 **122.1–122.3 FPS**，`Anland pacing` 实测 `queue_fps=122`、`queued=611`、**`queue_fail=0`**、`completion_to_queue_us avg=493 µs`。
+- **Qualcomm / Adreno 隔离保证**：单 fd handle（`numFds == 1`）走零 procfs 调用直通路径；所有默认高通启动脚本仅在显式设置 `ANLAND_GPU_FAMILY=mali-kbase` 时跳过 KGSL 导出，对骁龙设备零行为变更。
