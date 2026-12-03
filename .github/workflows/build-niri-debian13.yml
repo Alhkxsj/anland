@@ -1,0 +1,36 @@
+name: Build Niri Anland Debian 13 ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'ci/build-niri-debian13' ]
+
+jobs:
+  build-niri-deb13:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install bootstrap tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git sudo ca-certificates curl
+          useradd -m -s /bin/bash builder
+          echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
+
+      - uses: actions/checkout@v4
+
+      - name: Fix workspace ownership for builder
+        run: chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      - name: Build Niri + xwayland-satellite + patched xwayland (.deb)
+        run: |
+          su - builder -c "cd '$GITHUB_WORKSPACE/producers/niri/Debian13_v5' && \
+            ANLAND_WITH_DEPS=1 JOBS=\$(nproc) ANLAND_INSTALL=0 \
+            WORKDIR=/tmp/anland-niri-work bash build.sh"
+
+      - name: Upload Debian 13 ARM64 .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: niri-anland-debian13-arm64
+          path: producers/niri/Debian13_v5/artifacts/*.deb
