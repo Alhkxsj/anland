@@ -35,7 +35,7 @@ jobs:
             mkdir -p /tmp/kwin-build
             cd /tmp/kwin-build
             apt-get source kwin
-            tree=$(find /tmp/kwin-build -maxdepth 1 -type d -name "kwin-*" | head -1)
+            tree=$(find /tmp/kwin-build -mindepth 1 -maxdepth 1 -type d -name "kwin-*" | head -1)
             cp -aL "'"$GITHUB_WORKSPACE"'/producers/kde/Debian13_v5/kwin/." "$tree/"
             cd "$tree"
             patch --batch -p1 --forward --reject-file=- < "'"$GITHUB_WORKSPACE"'/producers/kde/Debian13_v5/kwin.patch"
