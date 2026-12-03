@@ -1,0 +1,52 @@
+name: Build KWin Anland Debian 13 ARM64 (DRM-less Mali)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'ci/build-kwin-debian13' ]
+
+jobs:
+  build-kwin-deb13:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install bootstrap tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git sudo ca-certificates curl dpkg-dev devscripts patch
+          useradd -m -s /bin/bash builder
+          echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder
+
+      - uses: actions/checkout@v4
+
+      - name: Fix workspace ownership for builder
+        run: chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      - name: Build patched KWin 6.3 (.deb) for Debian 13 ARM64
+        run: |
+          su - builder -c '
+            set -euo pipefail
+            if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+              sudo sed -i "s/^Types: deb$/Types: deb deb-src/" /etc/apt/sources.list.d/debian.sources
+            fi
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get build-dep -y kwin
+            mkdir -p /tmp/kwin-build
+            cd /tmp/kwin-build
+            apt-get source kwin
+            tree=$(find /tmp/kwin-build -maxdepth 1 -type d -name "kwin-*" | head -1)
+            cp -aL "'"$GITHUB_WORKSPACE"'/producers/kde/Debian13_v5/kwin/." "$tree/"
+            cd "$tree"
+            patch --batch -p1 --forward --reject-file=- < "'"$GITHUB_WORKSPACE"'/producers/kde/Debian13_v5/kwin.patch"
+            DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us -d
+            mkdir -p "'"$GITHUB_WORKSPACE"'/artifacts"
+            cp -v /tmp/kwin-build/*.deb "'"$GITHUB_WORKSPACE"'/artifacts/"
+            ls -lh "'"$GITHUB_WORKSPACE"'/artifacts/"
+          '
+
+      - name: Upload Debian 13 ARM64 KWin .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kwin-anland-debian13-arm64
+          path: artifacts/*.deb

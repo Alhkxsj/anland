@@ -219,17 +219,27 @@ bool AnlandBackend::initialize()
 
 #ifndef ANLAND_KWIN_68
     // KWin dereferences renderBackend->drmDevice() during OpenGL compositor
-    // setup; without a real device it segfaults. Open one up front.
+    // setup; without a real device it segfaults unless DRM-less surfaceless
+    // EGL mode is enabled (e.g. Mali kbase with no /dev/dri/renderD* node).
 #ifdef ANLAND_KWIN_67
     m_renderDevice = openRenderDevice();
     if (!m_renderDevice) {
-#else
-    m_drmDevice = openRenderDevice();
-    if (!m_drmDevice) {
-#endif
         qCWarning(KWIN_ANLAND) << "no usable DRM render device; cannot bring up OpenGL compositing";
         return false;
     }
+#else
+    const bool allowDrmLess =
+        qEnvironmentVariable("ANLAND_GPU_FAMILY") == QLatin1String("mali-kbase")
+        || qEnvironmentVariableIntValue("ANLAND_ALLOW_DRM_LESS") == 1;
+    m_drmDevice = openRenderDevice();
+    if (!m_drmDevice) {
+        if (!allowDrmLess) {
+            qCWarning(KWIN_ANLAND) << "no usable DRM render device; cannot bring up OpenGL compositing";
+            return false;
+        }
+        qCInfo(KWIN_ANLAND) << "no DRM render device; continuing with surfaceless EGL (DRM-less mode)";
+    }
+#endif
 #endif
 
     m_inputDevice = std::make_unique<AnlandInputDevice>();

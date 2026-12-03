@@ -191,3 +191,110 @@ diff --git a/src/pointer_input.h b/src/pointer_input.h
      /**
       * @internal
       */
+diff -ruN a/src/platformsupport/scenes/opengl/abstract_egl_backend.cpp b/src/platformsupport/scenes/opengl/abstract_egl_backend.cpp
+--- a/src/platformsupport/scenes/opengl/abstract_egl_backend.cpp	2025-07-08 19:45:08.000000000 +0800
++++ b/src/platformsupport/scenes/opengl/abstract_egl_backend.cpp	2026-12-03 09:44:32.925691777 +0800
+@@ -100,7 +100,8 @@
+         return;
+     }
+ 
+-    if (DrmDevice *scanoutDevice = drmDevice()) {
++    DrmDevice *scanoutDevice = drmDevice();
++    if (scanoutDevice) {
+         QString renderNode = m_display->renderNode();
+         if (renderNode.isEmpty()) {
+             ::drmDevice *device = nullptr;
+@@ -122,7 +123,9 @@
+         } else {
+             qCWarning(KWIN_OPENGL) << "No render node have been found, not initializing wl-drm";
+         }
++    }
+ 
++    if (scanoutDevice || m_display) {
+         const auto formats = m_display->allSupportedDrmFormats();
+         auto filterFormats = [this, &formats](std::optional<uint32_t> bpc, bool withExternalOnlyYUV) {
+             QHash<uint32_t, QList<uint64_t>> set;
+@@ -173,18 +176,19 @@
+             return formats;
+         };
+ 
++        const dev_t fallbackDevice = scanoutDevice ? scanoutDevice->deviceId() : 0;
+         m_tranches.append({
+-            .device = m_display->renderDevNode().value_or(scanoutDevice->deviceId()),
++            .device = m_display->renderDevNode().value_or(fallbackDevice),
+             .flags = {},
+             .formatTable = filterFormats(10, false),
+         });
+         m_tranches.append({
+-            .device = m_display->renderDevNode().value_or(scanoutDevice->deviceId()),
++            .device = m_display->renderDevNode().value_or(fallbackDevice),
+             .flags = {},
+             .formatTable = filterFormats(8, false),
+         });
+         m_tranches.append({
+-            .device = m_display->renderDevNode().value_or(scanoutDevice->deviceId()),
++            .device = m_display->renderDevNode().value_or(fallbackDevice),
+             .flags = {},
+             .formatTable = includeShaderConversions(filterFormats({}, true)),
+         });
+diff -ruN a/src/plugins/qpa/integration.cpp b/src/plugins/qpa/integration.cpp
+--- a/src/plugins/qpa/integration.cpp	2025-07-08 19:45:08.000000000 +0800
++++ b/src/plugins/qpa/integration.cpp	2026-12-03 09:44:32.925691777 +0800
+@@ -17,8 +17,10 @@
+ #include "screen.h"
+ #include "window.h"
+ 
++#include "compositor.h"
+ #include "core/output.h"
+ #include "core/outputbackend.h"
++#include "core/renderbackend.h"
+ #include "main.h"
+ #include "workspace.h"
+ 
+@@ -163,6 +165,9 @@
+     if (!kwinApp()->outputBackend()) {
+         return nullptr;
+     }
++    if (!Compositor::self() || !Compositor::self()->backend() || !Compositor::self()->backend()->drmDevice()) {
++        return nullptr;
++    }
+     if (kwinApp()->outputBackend()->sceneEglGlobalShareContext() == EGL_NO_CONTEXT) {
+         qCWarning(KWIN_QPA) << "Attempting to create a QOpenGLContext before the scene is initialized";
+         return nullptr;
+diff -ruN a/src/plugins/qpa/window.cpp b/src/plugins/qpa/window.cpp
+--- a/src/plugins/qpa/window.cpp	2025-07-08 19:45:08.000000000 +0800
++++ b/src/plugins/qpa/window.cpp	2026-12-03 09:44:32.925691777 +0800
+@@ -57,6 +57,9 @@
+             static ShmGraphicsBufferAllocator shmAllocator;
+             allocator = &shmAllocator;
+         } else {
++            if (!Compositor::self() || !Compositor::self()->backend() || !Compositor::self()->backend()->drmDevice()) {
++                return nullptr;
++            }
+             allocator = Compositor::self()->backend()->drmDevice()->allocator();
+         }
+ 
+diff -ruN a/src/plugins/screencast/screencaststream.cpp b/src/plugins/screencast/screencaststream.cpp
+--- a/src/plugins/screencast/screencaststream.cpp	2025-07-08 19:45:08.000000000 +0800
++++ b/src/plugins/screencast/screencaststream.cpp	2026-12-03 09:44:32.925691777 +0800
+@@ -920,7 +920,7 @@
+ std::optional<ScreenCastDmaBufTextureParams> ScreenCastStream::testCreateDmaBuf(const QSize &size, quint32 format, const QList<uint64_t> &modifiers)
+ {
+     AbstractEglBackend *backend = qobject_cast<AbstractEglBackend *>(Compositor::self()->backend());
+-    if (!backend) {
++    if (!backend || !backend->drmDevice()) {
+         return std::nullopt;
+     }
+ 
+diff -ruN a/src/wayland_server.cpp b/src/wayland_server.cpp
+--- a/src/wayland_server.cpp	2025-07-08 19:45:08.000000000 +0800
++++ b/src/wayland_server.cpp	2026-12-03 09:44:32.925691777 +0800
+@@ -823,7 +823,7 @@
+ 
+ void WaylandServer::setRenderBackend(RenderBackend *backend)
+ {
+-    if (backend->drmDevice()->supportsSyncObjTimelines()) {
++    if (backend->drmDevice() && backend->drmDevice()->supportsSyncObjTimelines()) {
+         // ensure the DRM_IOCTL_SYNCOBJ_EVENTFD ioctl is supported
+         const auto linuxVersion = linuxKernelVersion();
+         if (linuxVersion.majorVersion() < 6 && linuxVersion.minorVersion() < 6) {
