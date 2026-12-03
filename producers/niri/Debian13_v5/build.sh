@@ -283,7 +283,7 @@ main() {
     run cmake --build "$WORKDIR/bridge" --target anland_niri_bridge --parallel "$JOBS"
     (cd "$tree" && RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/../lib/niri-anland" \
         cargo build --release --locked --offline --jobs "$JOBS") || die 'Niri compilation failed'
-    (cd "$satellite" && cargo build --release --locked --offline --features systemd --jobs "$JOBS") || die 'xwayland-satellite compilation failed'
+    (cd "$satellite" && cargo build --release --locked --offline --jobs "$JOBS") || die 'xwayland-satellite compilation failed'
     run env LD_LIBRARY_PATH="$WORKDIR/bridge:$WORKDIR/bridge/common/libdisplay_producer" "$CARGO_TARGET_DIR/release/niri" --version
     local version satellite_version
     version="$(cargo_package_version "$tree/Cargo.toml")+anland5-1" || die 'Niri version missing'
